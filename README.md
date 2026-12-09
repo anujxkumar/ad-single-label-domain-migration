@@ -3,6 +3,18 @@
 > **Use this when:** an AD domain has no DNS suffix (e.g. `CONTOSO` instead of `contoso.local` / `ad.contoso.com`) and is blocking modern features: Entra Connect, newer Exchange, some apps and DNS behaviour.
 > **Platforms:** Windows Server 2019 DCs/members on Hyper-V, Windows 10/11 clients, GPO Folder Redirection  ·  **Effort:** 3–6 weeks elapsed (≈60 clients, 4 servers)  ·  **Risk:** High
 
+## Contents
+- [Repository contents](#repository-contents)
+- [1. Overview & scope](#1-overview--scope)
+- [2. Review / discovery](#2-review--discovery)
+- [3. Planning](#3-planning)
+- [4. Deployment / configuration (per wave)](#4-deployment--configuration-per-wave)
+- [5. Validation & testing (per user)](#5-validation--testing-per-user)
+- [6. Rollback](#6-rollback)
+- [7. Findings & exceptions](#7-findings--exceptions)
+- [8. Lessons learned](#8-lessons-learned)
+- [9. Close-out](#9-close-out)
+- [References](#references)
 
 ## Repository contents
 | Path | What it is |
@@ -17,7 +29,6 @@
 | [`scripts/Set-RedirectedFolderOwnership.ps1`](scripts/Set-RedirectedFolderOwnership.ps1) | Re-own redirected folders for the new-domain accounts |
 | [`scripts/Test-UserCutover.ps1`](scripts/Test-UserCutover.ps1) | Run as the user after first login: domain, redirected paths, GPOs, drives, printers |
 | [`scripts/Reset-OfflineFilesCache.ps1`](scripts/Reset-OfflineFilesCache.ps1) | Schedule an Offline Files (CSC) cache reset on the next reboot |
-
 
 ---
 
@@ -46,6 +57,14 @@ Get-SmbShare; Get-Printer
 # Service accounts: services and scheduled tasks running as domain accounts
 Get-CimInstance Win32_Service | Where StartName -like "CONTOSO\*" | Select Name,StartName
 ```
+Scripted version:
+```powershell
+# Users, groups + members, computers, GPOs, shares, printers, SPNs -> CSV/HTML
+.\scripts\Export-AdInventory.ps1 -OutDir C:\Temp\AdInventory -StaleDays 90
+
+# Services, scheduled tasks and IIS app pools running as old-domain accounts on every server
+.\scripts\Get-DomainAccountDependencies.ps1 -OldDomain CONTOSO | Export-Csv dependencies.csv -NoTypeInformation
+```
 Also: SQL logins mapped to domain accounts, app licensing tied to the hostname or domain, scanners (SMB to folder), DNS forwarders, DHCP options.
 
 ---
@@ -56,6 +75,7 @@ Also: SQL logins mapped to domain accounts, app licensing tied to the hostname o
 1. **Discovery & backups**: full inventory, verified backups, Hyper-V checkpoints only as short-term rollback.
 2. **Build the new domain**: new DC(s), DNS, sites, a **two-way trust** with the old domain (needed for ADMT and resource access during the transition).
 3. **Users & groups**: ADMT with **SID History** (users keep access to old-domain resources during transition), or scripted recreation if the trust isn't possible.
+   > **ADMT caveat:** ADMT 3.2 is deprecated and not updated for Windows Server 2016+ or Windows 10/11. It can't migrate profiles on those versions and needs workarounds (Credential Guard, delegation). Microsoft supports it best-effort only. Test it in the pilot, and keep the scripted path and a third-party profile tool ready.
 4. **Workstations & profiles**: rejoin the new domain and remap the profile to the new account (profile-migration tool), so users keep their desktop and settings.
 5. **Folder Redirection**: the highest-risk part (see below).
 6. **Member servers**: file/print, app, SQL (logins, service accounts, SPNs).
@@ -80,16 +100,46 @@ Pilot 3–5 users from different departments → go/no-go gate ([precheck-checkl
 ---
 
 ## 4. Deployment / configuration (per wave)
-1. Migrate users/groups (ADMT, SID History on).
-2. Run [`Set-RedirectedFolderOwnership.ps1`](scripts/Set-RedirectedFolderOwnership.ps1) for the wave's users (dry-run first).
-3. On each workstation: profile tool → join the new domain → reboot → user logs in with the new account.
-4. `gpupdate /force`; confirm the redirection target and the Offline Files state.
-5. Map printers via the new-domain GPO.
-6. Move the server roles in their own change windows (SQL logins: `ALTER LOGIN` or recreate + remap users; services: new service accounts).
 
----
+### Before the first wave
+1. Build the new forest, DNS forwarders both ways and the two-way trust: [`docs/new-domain-build.md`](docs/new-domain-build.md).
+2. Walk the 12-area go/no-go list: [`docs/precheck-checklist.md`](docs/precheck-checklist.md).
+3. If ADMT or the trust isn't possible, recreate users and groups from the inventory instead:
+   ```powershell
+   .\scripts\New-TargetDomainUsers.ps1 -InventoryDir C:\Temp\AdInventory -TargetOU 'OU=Users,OU=Company,DC=ad,DC=contoso,DC=com' -UpnSuffix ad.contoso.com -WhatIf
+   # initial passwords go to .\initial-passwords.csv; store it securely and delete after go-live
+   ```
+
+### Each wave
+Per-machine timings and rollback: [`docs/workstation-cutover-runbook.md`](docs/workstation-cutover-runbook.md).
+1. Migrate the wave's users/groups (ADMT, SID History on) or confirm the scripted accounts exist.
+2. Re-own the wave's redirected folders (dry run first):
+   ```powershell
+   .\scripts\Set-RedirectedFolderOwnership.ps1 -Root 'D:\Redirect$' -NewDomain 'NEWDOMAIN' -Users (Get-Content .\wave1.txt) -WhatIf
+   .\scripts\Set-RedirectedFolderOwnership.ps1 -Root 'D:\Redirect$' -NewDomain 'NEWDOMAIN' -Users (Get-Content .\wave1.txt)
+   ```
+3. On each workstation: profile tool → join the new domain → reboot → user logs in with the new account.
+4. `gpupdate /force`; confirm the redirection target and the Offline Files state. For laptops with sync conflicts, sync first, then schedule a cache reset:
+   ```powershell
+   .\scripts\Reset-OfflineFilesCache.ps1 -WhatIf
+   .\scripts\Reset-OfflineFilesCache.ps1 -Reboot   # unsynchronised offline changes are lost
+   ```
+5. Map printers via the new-domain GPO.
+6. Run the user check as the user (see [Validation](#5-validation--testing-per-user)).
+
+### Servers (own change windows)
+File/print, SQL Server (logins, service accounts, SPNs) and the app server: [`docs/server-moves.md`](docs/server-moves.md). Find every old-domain service account first:
+```powershell
+.\scripts\Get-DomainAccountDependencies.ps1 -OldDomain CONTOSO | Export-Csv dependencies.csv -NoTypeInformation
+```
+SQL logins: `ALTER LOGIN` or recreate + remap users; services: new service accounts.
 
 ## 5. Validation & testing (per user)
+Run as the user after first login:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\Test-UserCutover.ps1 -ExpectedDomain NEWDOMAIN -ExpectedRedirectRoot '\\ad.contoso.com\dfs\Redirect'
+```
+
 | Check | Expected |
 |---|---|
 | `whoami` | `NEWDOMAIN\user` |
@@ -122,5 +172,21 @@ Risks identified during discovery and pre-check planning (check each one in your
 2. Use a DFS namespace for any new UNC path, so a server change never breaks redirection again.
 3. If the client has M365, move to OneDrive Known Folder Move instead of migrating Folder Redirection.
 
-## 9. Handover
-Pre-check list (signed), wave log, user validation sheet, new GPO report, trust removal and DC demotion record.
+## 9. Close-out
+- [ ] Pre-check list signed ([`docs/precheck-checklist.md`](docs/precheck-checklist.md))
+- [ ] Wave log and user validation sheet (`Test-UserCutover.ps1` results) filed
+- [ ] New-domain GPO report saved (`Get-GPOReport -All -ReportType Html -Path gpo-report.html`)
+- [ ] Trust removal, SID History clean-up and old DC demotion recorded
+
+---
+
+## References
+**Microsoft Learn**
+- [Best practices for AD domains that use single-label DNS names](https://learn.microsoft.com/troubleshoot/windows-server/active-directory/deployment-operation-ad-domains)
+- [Assigning domain names](https://learn.microsoft.com/windows-server/identity/ad-ds/plan/assigning-domain-names) · [Selecting the forest root domain](https://learn.microsoft.com/windows-server/identity/ad-ds/plan/selecting-the-forest-root-domain)
+- [Support policy and known issues for ADMT](https://learn.microsoft.com/troubleshoot/windows-server/active-directory/support-policy-and-known-issues-for-admt)
+- [Deploy Folder Redirection with Offline Files](https://learn.microsoft.com/windows-server/storage/folder-redirection/deploy-folder-redirection) · [DFS Namespaces overview](https://learn.microsoft.com/windows-server/storage/dfs-namespaces/dfs-overview)
+- [Reinitialise the Offline Files cache (FormatDatabase)](https://learn.microsoft.com/troubleshoot/windows-client/networking/access-offline-files-file-server-removed-from-network)
+- [Redirect Windows known folders to OneDrive](https://learn.microsoft.com/sharepoint/redirect-known-folders)
+- [Demoting domain controllers and domains](https://learn.microsoft.com/windows-server/identity/ad-ds/deploy/demoting-domain-controllers-and-domains--level-200-)
+- [gpresult](https://learn.microsoft.com/windows-server/administration/windows-commands/gpresult) · [Get-ADUser](https://learn.microsoft.com/powershell/module/activedirectory/get-aduser)

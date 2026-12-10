@@ -3,6 +3,18 @@
 > **Use this when:** an AD domain has no DNS suffix (e.g. `CONTOSO` instead of `contoso.local` / `ad.contoso.com`) and is blocking modern features: Entra Connect, newer Exchange, some apps and DNS behaviour.
 > **Platforms:** Windows Server 2019 DCs/members on Hyper-V, Windows 10/11 clients, GPO Folder Redirection  ·  **Effort:** 3–6 weeks elapsed (≈60 clients, 4 servers)  ·  **Risk:** High
 
+**At a glance**
+
+```mermaid
+flowchart LR
+  A["Old domain<br/>single-label name"] --> B["New domain<br/>with DNS suffix"]
+  A -. "trust + ADMT<br/>or rebuild" .-> B
+  B --> C["Migrate per wave:<br/>users, groups, PCs"]
+  C --> D["Fix profiles and<br/>folder redirection"]
+  D --> E["Move servers<br/>and apps"]
+  E --> F["Decommission<br/>old domain"]
+```
+
 ## Contents
 - [Repository contents](#repository-contents)
 - [1. Overview & scope](#1-overview--scope)

@@ -3,6 +3,13 @@
 > **Use this when:** an AD domain has no DNS suffix (e.g. `CONTOSO` instead of `contoso.local` / `ad.contoso.com`) and is blocking modern features: Entra Connect, newer Exchange, some apps and DNS behaviour.
 > **Platforms:** Windows Server 2019 DCs/members on Hyper-V, Windows 10/11 clients, GPO Folder Redirection  ·  **Effort:** 3–6 weeks elapsed (≈60 clients, 4 servers)  ·  **Risk:** High
 
+> [!NOTE]
+> **In plain words:** Some older office networks were set up with a one-word domain name (like `CONTOSO`) instead of a full one (like `ad.contoso.com`). It's like a house address with no street name: post mostly arrives, but newer Microsoft tools refuse to deliver to it. This guide builds a new, properly named domain and moves every user, PC and server across without losing files or settings.
+>
+> **Who it helps:** IT admins at small and mid-size offices whose domain blocks Entra Connect, newer Exchange or some apps.  
+> **What you end up with:** A correctly named domain, everyone moved over, and the old domain switched off.  
+> **Real-world size:** Written from a move of about 60 PCs and 4 servers over 3–6 weeks. The risk is high, so the move is done in waves with a way back.
+
 **At a glance**
 
 ```mermaid

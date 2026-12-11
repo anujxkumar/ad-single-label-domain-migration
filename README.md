@@ -199,6 +199,16 @@ Risks identified during discovery and pre-check planning (check each one in your
 
 ---
 
+## Symptoms and error messages this guide helps with
+
+If you searched for one of these, you're in the right place:
+
+- **Domain join fails: "An Active Directory Domain Controller (AD DC) for the domain could not be contacted" on a single-label domain**: Newer Windows clients don't locate single-label domains by default; it's a sign the domain itself should be migrated, not patched forever.
+- **Is a single-label domain (for example `CONTOSO` instead of `contoso.local`) still supported?**: Many current Microsoft products don't support or test single-label domains, so plan a move.
+- **Can't use the domain as a UPN suffix for Microsoft 365 / Entra Connect**: Single-label and non-routable names can't be verified; add a routable UPN suffix during the migration.
+- **ADMT: migrate users, groups and computers to a new domain with SID history**: The ADMT path in this guide, with prechecks.
+- **User profiles or folder redirection broken after moving to a new domain**: Profile re-mapping and redirected-folder path fixes.
+
 ## References
 **Microsoft Learn**
 - [Best practices for AD domains that use single-label DNS names](https://learn.microsoft.com/troubleshoot/windows-server/active-directory/deployment-operation-ad-domains)
